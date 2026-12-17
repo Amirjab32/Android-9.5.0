@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 const pkgJson = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "package.json"), "utf-8")
 ) as { version?: string };
-const appVersion = pkgJson.version || "9.0.0";
+const appVersion = pkgJson.version || "9.5.0";
 
 // https://vite.dev/config/
 export default defineConfig({

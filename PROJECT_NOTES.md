@@ -1,4 +1,4 @@
-# PROJECT_NOTES.md — FocusFlow Task & Habit Manager (v9.0.0)
+# PROJECT_NOTES.md — FocusFlow Task & Habit Manager (v9.5.0)
 
 ## 1. Overview & Tech Stack
 - **Product**: Persian/RTL (`dir="rtl"`) personal productivity suite with Jalali (Shamsi) calendar, prayer times, offline-first sync, and PWA/Android support.
