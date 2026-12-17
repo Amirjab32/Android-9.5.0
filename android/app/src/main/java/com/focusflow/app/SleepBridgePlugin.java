@@ -829,7 +829,7 @@ public class SleepBridgePlugin extends Plugin {
         if (!foundEmbeddedTimestamps && eventsStr != null && eventLabelsStr != null) {
             List<Double> timestamps = extractNumericSamples(eventsStr);
             String[] labels = splitEventLabelTokens(eventLabelsStr);
-            if (timestamps.size() == labels.length && !labels.isEmpty()) {
+            if (timestamps.size() == labels.length && labels.length > 0) {
                 for (int i = 0; i < labels.length; i++) {
                     String lbl = labels[i].trim().toUpperCase(Locale.US);
                     long tsMs = normalizeEpochMs(Math.round(timestamps.get(i)));
