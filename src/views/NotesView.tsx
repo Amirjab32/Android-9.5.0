@@ -88,6 +88,8 @@ import {
   computeLedgerSummary,
   extractLedgerItemTime,
   formatToman,
+  getLedgerItemPaidFromPayments,
+  getLedgerItemRemainingAmount,
   getEffectiveNoteSortMode,
   getRootNotesSortMode,
   normalizeJalaliDatesInTitle,
@@ -2476,7 +2478,10 @@ export default function NotesView({
       ].join("\n");
     } else if (draftNoteTypeRef.current === "debt") {
       const sum = computeDebtSummary(draftLedgerItemsRef.current);
-      const rows = buildLedgerRowsWithBalance(draftLedgerItemsRef.current, { order: "desc" });
+      const rows = buildLedgerRowsWithBalance(draftLedgerItemsRef.current, {
+        order: "desc",
+        noteType: "debt",
+      });
       const lines = rows.map(({ item, resolvedDate }) => {
         const mark = item.settled ? "☑" : "☐";
         const kindLabel = item.kind === "income" ? "طلب" : "بدهی";
@@ -2486,7 +2491,23 @@ export default function NotesView({
           : toShamsiShort(resolvedDate);
         const settledSuffix = item.settled && item.settled_at ? ` | تسویه: ${item.settled_at}` : "";
         const personPrefix = item.person?.trim() ? `[${item.person.trim()}] ` : "";
-        return `${mark} ${personPrefix}${item.description} | ${kindLabel}: ${formatToman(item.amount)} (${dateStamp}${settledSuffix})`;
+        const paidFromPayments = getLedgerItemPaidFromPayments(item);
+        const remainingAmount = getLedgerItemRemainingAmount(item);
+        const paidVerb = item.kind === "income" ? "دریافت‌شده" : "پرداخت‌شده";
+        const amountLabel =
+          paidFromPayments > 0 && !item.settled
+            ? `مانده ${kindLabel}: ${formatToman(remainingAmount)} (کل: ${formatToman(item.amount)} · ${paidVerb}: ${formatToman(paidFromPayments)})`
+            : `${kindLabel}: ${formatToman(item.amount)}`;
+        const mainLine = `${mark} ${personPrefix}${item.description} | ${amountLabel} (${dateStamp}${settledSuffix})`;
+        const payments = Array.isArray(item.payments) ? item.payments : [];
+        if (payments.length === 0) return mainLine;
+        const paymentVerb = item.kind === "income" ? "دریافت" : "پرداخت";
+        const paymentLines = payments.map((p) => {
+          const pDate = p.entry_date ? toShamsiShort(p.entry_date) : p.timestamp;
+          const pNote = p.note?.trim() ? ` — ${p.note.trim()}` : "";
+          return `   ↳ ${paymentVerb}: ${formatToman(p.amount)} (${pDate})${pNote}`;
+        });
+        return [mainLine, ...paymentLines].join("\n");
       });
       fullText = [
         draftTitleRef.current,
@@ -5577,52 +5598,107 @@ export default function NotesView({
                                     </p>
                                   ) : (
                                     <div className="divide-y rounded-xl border" style={{ borderColor: borderHairline }}>
-                                      {buildLedgerRowsWithBalance(vItems, { order: "desc" }).map(({ item: it, resolvedDate }) => (
-                                        <div
-                                          key={it.id}
-                                          className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                                          style={{ borderColor: borderHairline }}
-                                        >
-                                          <span
-                                            className={`whitespace-pre-wrap break-words leading-relaxed min-w-0 ${
-                                              vIsDebt && it.settled ? "line-through opacity-60" : ""
-                                            }`}
+                                      {buildLedgerRowsWithBalance(vItems, {
+                                        order: "desc",
+                                        noteType: vIsDebt ? "debt" : "ledger",
+                                      }).map(({ item: it, resolvedDate }) => {
+                                        const paidFromPayments = vIsDebt
+                                          ? getLedgerItemPaidFromPayments(it)
+                                          : 0;
+                                        const remainingAmount = vIsDebt
+                                          ? getLedgerItemRemainingAmount(it)
+                                          : it.amount;
+                                        const payments =
+                                          vIsDebt && Array.isArray(it.payments) ? it.payments : [];
+                                        const hasPartialOpen = vIsDebt && paidFromPayments > 0 && !it.settled;
+                                        return (
+                                          <div
+                                            key={it.id}
+                                            className="px-3 py-2 text-xs space-y-1"
+                                            style={{ borderColor: borderHairline }}
                                           >
-                                            {vIsDebt ? (it.settled ? "☑ " : "☐ ") : ""}
-                                            {it.person?.trim() && (
+                                            <div className="flex items-center justify-between gap-2">
                                               <span
-                                                className="inline-flex items-center px-1.5 py-0.5 ml-1.5 rounded-md border text-[10px] font-semibold align-middle"
+                                                className={`whitespace-pre-wrap break-words leading-relaxed min-w-0 ${
+                                                  vIsDebt && it.settled ? "line-through opacity-60" : ""
+                                                }`}
+                                              >
+                                                {vIsDebt ? (it.settled ? "☑ " : "☐ ") : ""}
+                                                {it.person?.trim() && (
+                                                  <span
+                                                    className="inline-flex items-center px-1.5 py-0.5 ml-1.5 rounded-md border text-[10px] font-semibold align-middle"
+                                                    style={{
+                                                      borderColor: borderHairline,
+                                                      backgroundColor: cardSurface,
+                                                      color: fg,
+                                                    }}
+                                                  >
+                                                    {it.person.trim()}
+                                                  </span>
+                                                )}
+                                                {it.description}
+                                              </span>
+                                              <div className="flex flex-col items-end gap-0.5 shrink-0">
+                                                <div className="flex items-center gap-2">
+                                                  <span
+                                                    className="text-[10px] font-mono tabular-nums opacity-65"
+                                                    style={{ color: fgMuted }}
+                                                  >
+                                                    {toShamsiShort(resolvedDate)}
+                                                  </span>
+                                                  <span
+                                                    dir="ltr"
+                                                    className={`font-mono tabular-nums font-bold ${
+                                                      it.kind === "income" ? "text-emerald-500" : "text-rose-500"
+                                                    }`}
+                                                  >
+                                                    {vIsDebt
+                                                      ? hasPartialOpen
+                                                        ? `مانده ${it.kind === "income" ? "طلب" : "بدهی"}: ${formatToman(remainingAmount)}`
+                                                        : `${it.kind === "income" ? "طلب" : "بدهی"}: ${formatToman(it.amount)}`
+                                                      : `${it.kind === "income" ? "+" : "−"}${formatToman(it.amount)}`}
+                                                  </span>
+                                                </div>
+                                                {hasPartialOpen && (
+                                                  <span
+                                                    className="text-[10px] font-mono tabular-nums opacity-75"
+                                                    style={{ color: fgMuted }}
+                                                  >
+                                                    کل: {formatToman(it.amount)} ·{" "}
+                                                    {it.kind === "income" ? "دریافت‌شده" : "پرداخت‌شده"}:{" "}
+                                                    {formatToman(paidFromPayments)}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                            {payments.length > 0 && (
+                                              <div
+                                                className="pr-2 mr-1 border-r-2 space-y-0.5 text-[10px]"
                                                 style={{
-                                                  borderColor: borderHairline,
-                                                  backgroundColor: cardSurface,
-                                                  color: fg,
+                                                  borderColor:
+                                                    it.kind === "income"
+                                                      ? "rgba(16,185,129,0.35)"
+                                                      : "rgba(244,63,94,0.35)",
+                                                  color: fgMuted,
                                                 }}
                                               >
-                                                {it.person.trim()}
-                                              </span>
+                                                {payments.map((p) => (
+                                                  <div key={p.id} className="flex flex-wrap items-center gap-1.5">
+                                                    <span>{it.kind === "income" ? "دریافت" : "پرداخت"}</span>
+                                                    <span className="font-mono tabular-nums font-semibold" style={{ color: fg }}>
+                                                      {formatToman(p.amount)}
+                                                    </span>
+                                                    <span className="font-mono tabular-nums opacity-75">
+                                                      ({p.entry_date ? toShamsiShort(p.entry_date) : p.timestamp})
+                                                    </span>
+                                                    {p.note?.trim() && <span>— {p.note.trim()}</span>}
+                                                  </div>
+                                                ))}
+                                              </div>
                                             )}
-                                            {it.description}
-                                          </span>
-                                          <div className="flex items-center gap-2 shrink-0">
-                                            <span
-                                              className="text-[10px] font-mono tabular-nums opacity-65"
-                                              style={{ color: fgMuted }}
-                                            >
-                                              {toShamsiShort(resolvedDate)}
-                                            </span>
-                                            <span
-                                              dir="ltr"
-                                              className={`font-mono tabular-nums font-bold ${
-                                                it.kind === "income" ? "text-emerald-500" : "text-rose-500"
-                                              }`}
-                                            >
-                                              {vIsDebt
-                                                ? `${it.kind === "income" ? "طلب" : "بدهی"}: ${formatToman(it.amount)}`
-                                                : `${it.kind === "income" ? "+" : "−"}${formatToman(it.amount)}`}
-                                            </span>
                                           </div>
-                                        </div>
-                                      ))}
+                                        );
+                                      })}
                                     </div>
                                   )}
                                 </>

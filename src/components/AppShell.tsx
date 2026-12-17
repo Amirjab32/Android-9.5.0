@@ -918,11 +918,12 @@ function AppContent() {
 
   const toggleHabit = useCallback((habit: Habit, date?: string, force?: boolean) => {
     if (!force && (habit.is_pinned || habit.id === "system-habit-stay-in-study")) return;
+    const latestHabit = HabitStore.list().find((h) => h.id === habit.id) || habit;
     const targetDate = date || getGregorianToday();
-    const dates = habit.completed_dates || [];
+    const dates = latestHabit.completed_dates || [];
     const newDates = dates.includes(targetDate) ? dates.filter((d) => d !== targetDate) : [...dates, targetDate];
-    const { streakCount, lastCompletedDate } = calculateHabitStreak(newDates, habit);
-    const updated = HabitStore.update(habit.id, {
+    const { streakCount, lastCompletedDate } = calculateHabitStreak(newDates, latestHabit);
+    const updated = HabitStore.update(latestHabit.id, {
       completed_dates: newDates,
       streakCount,
       lastCompletedDate: lastCompletedDate || undefined

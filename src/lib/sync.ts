@@ -590,7 +590,12 @@ function mergeNotes(
           ) {
             conflictSnapshot.note_type = loser.note_type || "text";
             conflictSnapshot.ledger_items = Array.isArray(loser.ledger_items)
-              ? loser.ledger_items.map((item) => ({ ...item }))
+              ? loser.ledger_items.map((item) => ({
+                  ...item,
+                  ...(Array.isArray(item.payments)
+                    ? { payments: item.payments.map((p) => ({ ...p })) }
+                    : {}),
+                }))
               : [];
           }
           combinedVersions.push(conflictSnapshot);

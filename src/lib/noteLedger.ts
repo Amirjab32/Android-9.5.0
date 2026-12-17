@@ -634,6 +634,40 @@ function getSafeLedgerAmount(item: Pick<NoteLedgerItem, "amount"> | undefined): 
   return Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0;
 }
 
+export function getLedgerItemPaidFromPayments(
+  item: Pick<NoteLedgerItem, "payments"> | undefined
+): number {
+  if (!item || !Array.isArray(item.payments)) return 0;
+  let total = 0;
+  for (const payment of item.payments) {
+    const amt = Number(payment?.amount);
+    if (Number.isFinite(amt) && amt > 0) {
+      total += Math.round(amt);
+    }
+  }
+  return total;
+}
+
+export function getLedgerItemPaidAmount(
+  item: Pick<NoteLedgerItem, "amount" | "settled" | "payments"> | undefined
+): number {
+  const amt = getSafeLedgerAmount(item);
+  const paidFromPayments = getLedgerItemPaidFromPayments(item);
+  if (item?.settled) {
+    return Math.max(amt, paidFromPayments);
+  }
+  return paidFromPayments;
+}
+
+export function getLedgerItemRemainingAmount(
+  item: Pick<NoteLedgerItem, "amount" | "settled" | "payments"> | undefined
+): number {
+  if (!item || item.settled) return 0;
+  const amt = getSafeLedgerAmount(item);
+  const paidFromPayments = getLedgerItemPaidFromPayments(item);
+  return Math.max(0, amt - paidFromPayments);
+}
+
 export interface LedgerRowWithBalance {
   item: NoteLedgerItem;
   originalIndex: number;
@@ -647,6 +681,7 @@ export function buildLedgerRowsWithBalance(
     order?: "desc" | "asc";
     sortMode?: LedgerRowSortMode;
     referenceTodayGreg?: string;
+    noteType?: NoteType;
   }
 ): LedgerRowWithBalance[] {
   const list = Array.isArray(items) ? items : [];
@@ -699,11 +734,29 @@ export function buildLedgerRowsWithBalance(
     return stripMeta(computed.slice().reverse());
   }
 
+  const isDebtMode = options?.noteType === "debt";
   const sortedByAmount = computed.slice().sort((a, b) => {
-    const amtA = getSafeLedgerAmount(a.item);
-    const amtB = getSafeLedgerAmount(b.item);
-    if (amtA !== amtB) {
-      return effectiveMode === "amount_desc" ? amtB - amtA : amtA - amtB;
+    if (isDebtMode) {
+      const aSettled = Boolean(a.item?.settled);
+      const bSettled = Boolean(b.item?.settled);
+      if (aSettled !== bSettled) {
+        return aSettled ? 1 : -1;
+      }
+      const amtA = aSettled
+        ? getSafeLedgerAmount(a.item)
+        : getLedgerItemRemainingAmount(a.item);
+      const amtB = bSettled
+        ? getSafeLedgerAmount(b.item)
+        : getLedgerItemRemainingAmount(b.item);
+      if (amtA !== amtB) {
+        return effectiveMode === "amount_desc" ? amtB - amtA : amtA - amtB;
+      }
+    } else {
+      const amtA = getSafeLedgerAmount(a.item);
+      const amtB = getSafeLedgerAmount(b.item);
+      if (amtA !== amtB) {
+        return effectiveMode === "amount_desc" ? amtB - amtA : amtA - amtB;
+      }
     }
     const dateCmp = b.resolvedDate.localeCompare(a.resolvedDate);
     if (dateCmp !== 0) return dateCmp;
@@ -813,7 +866,8 @@ export function computeDebtSummary(items?: ReadonlyArray<NoteLedgerItem>): DebtS
   let settledDebt = 0;
 
   for (const item of list) {
-    const amt = Number.isFinite(Number(item?.amount)) ? Math.max(0, Math.round(Number(item.amount))) : 0;
+    const amt = getSafeLedgerAmount(item);
+    const remaining = getLedgerItemRemainingAmount(item);
     const isSettled = Boolean(item?.settled);
     if (item?.kind === "income") {
       if (isSettled) {
@@ -821,7 +875,7 @@ export function computeDebtSummary(items?: ReadonlyArray<NoteLedgerItem>): DebtS
         settledCredit += amt;
       } else {
         openCount += 1;
-        openCredit += amt;
+        openCredit += remaining;
       }
     } else {
       if (isSettled) {
@@ -829,7 +883,7 @@ export function computeDebtSummary(items?: ReadonlyArray<NoteLedgerItem>): DebtS
         settledDebt += amt;
       } else {
         openCount += 1;
-        openDebt += amt;
+        openDebt += remaining;
       }
     }
   }

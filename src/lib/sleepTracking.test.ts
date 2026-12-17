@@ -712,5 +712,71 @@ test("SleepStore.saveDailyCheckIn stores pending daily metrics without fabricati
   assert.equal(synced[SLEEP_LOGS_KEY].length, 1);
 });
 
+test("reactionTimeMedianMs persists across pending check-ins, Sleep as Android merges, re-syncs, and formatSleepBriefingSection", () => {
+  resetStorage();
+  const targetDate = "2026-12-20";
+
+  // 1) Save pending daily check-in with reactionTimeMedianMs
+  const pending = SleepStore.saveDailyCheckIn({
+    date: targetDate,
+    morningAlertness: 8,
+    reactionTimeAvgMs: 265,
+    reactionTimeMedianMs: 251,
+    reactionTimeBestMs: 224,
+    reactionTimeLapses: 1,
+  });
+  assert.ok(pending && pending.status === "pending");
+  assert.equal(pending.checkIn.reactionTimeMedianMs, 251);
+
+  const pendingBriefing = formatSleepBriefingSection({ referenceDate: targetDate });
+  assert.ok(pendingBriefing.includes("median=251ms"));
+
+  // 2) Import Sleep as Android night -> pending median merges cleanly
+  const imported = SleepStore.importLogs([
+    {
+      date: targetDate,
+      bedtime: "23:30",
+      wakeTime: "06:30",
+      durationMinutes: 420,
+      source: "sleep_as_android_provider",
+    },
+  ]);
+  assert.equal(imported.added, 1);
+  assert.equal(SleepStore.list()[0].reactionTimeMedianMs, 251);
+
+  // 3) Re-syncing preserves existing median, and briefing includes median=251ms
+  const resync = SleepStore.importLogs([
+    {
+      date: targetDate,
+      bedtime: "23:30",
+      wakeTime: "06:30",
+      durationMinutes: 420,
+      heartRateAvg: 57,
+      source: "sleep_as_android_provider",
+    },
+  ]);
+  assert.equal(resync.logs[0].reactionTimeMedianMs, 251);
+
+  const mergedBriefing = formatSleepBriefingSection({
+    logs: SleepStore.list(),
+    referenceDate: targetDate,
+  });
+  assert.ok(mergedBriefing.includes("median=251ms"));
+  assert.ok(mergedBriefing.includes("PVT=265ms (median=251ms, best=224ms, lapses=1)"));
+
+  // 4) Direct saveDailyCheckIn update on imported record updates reactionTimeMedianMs
+  const directUpdate = SleepStore.saveDailyCheckIn({
+    date: targetDate,
+    morningAlertness: 9,
+    reactionTimeAvgMs: 242,
+    reactionTimeMedianMs: 236,
+    reactionTimeBestMs: 210,
+    reactionTimeLapses: 0,
+  });
+  assert.ok(directUpdate && directUpdate.status === "merged");
+  assert.equal(directUpdate.log.reactionTimeMedianMs, 236);
+});
+
+
 
 

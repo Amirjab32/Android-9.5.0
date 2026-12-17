@@ -19,6 +19,8 @@ import {
   formatToman,
   getAmountCaretIndexForCount,
   getEffectiveNoteSortMode,
+  getLedgerItemPaidAmount,
+  getLedgerItemRemainingAmount,
   getRootNotesSortMode,
   normalizeJalaliDatesInTitle,
   normalizeNoteType,
@@ -1140,3 +1142,298 @@ test("NoteStore, areLedgerItemsEqual, export/import, and sync merge preserve Not
   assert.equal(mergedNote?.ledger_items?.[0].person, "فروشگاه دوم");
   assert.equal(mergedNote?.history?.[0].ledger_items?.[0].person, "فروشگاه اول");
 });
+
+test("debt partial payments update remaining balance, computeDebtSummary, aggregateFolderDebts, and debt amount sorting", () => {
+  const item5m: NoteLedgerItem = {
+    id: "d-5m",
+    description: "طلب از مشتری الف",
+    person: "الف",
+    amount: 5_000_000,
+    kind: "income",
+    settled: false,
+    entry_date: "2026-12-01",
+    timestamp: "۱۴۰۵/۰۹/۱۰",
+    payments: [
+      {
+        id: "pay-1",
+        amount: 2_000_000,
+        timestamp: "۱۴۰۵/۰۹/۱۲ · ۱۰:۰۰",
+        entry_date: "2026-12-03",
+        note: "کارت به کارت",
+      },
+    ],
+  };
+
+  assert.equal(getLedgerItemPaidAmount(item5m), 2_000_000);
+  assert.equal(getLedgerItemRemainingAmount(item5m), 3_000_000);
+
+  const payableItem: NoteLedgerItem = {
+    id: "d-pay",
+    description: "بدهی خرید جنس",
+    amount: 1_500_000,
+    kind: "expense",
+    settled: false,
+    entry_date: "2026-12-02",
+    timestamp: "۱۴۰۵/۰۹/۱۱",
+    payments: [
+      {
+        id: "pay-2",
+        amount: 500_000,
+        timestamp: "۱۴۰۵/۰۹/۱۳",
+        entry_date: "2026-12-04",
+      },
+    ],
+  };
+  assert.equal(getLedgerItemRemainingAmount(payableItem), 1_000_000);
+
+  const settledLegacyItem: NoteLedgerItem = {
+    id: "d-settled",
+    description: "طلب تسویه‌شده قدیمی",
+    amount: 4_000_000,
+    kind: "income",
+    settled: true,
+    entry_date: "2026-11-28",
+    timestamp: "۱۴۰۵/۰۹/۰۷",
+    settled_at: "۱۴۰۵/۰۹/۰۸",
+  };
+  assert.equal(getLedgerItemPaidAmount(settledLegacyItem), 4_000_000);
+  assert.equal(getLedgerItemRemainingAmount(settledLegacyItem), 0);
+
+  const summary = computeDebtSummary([item5m, payableItem, settledLegacyItem]);
+  assert.equal(summary.openCredit, 3_000_000);
+  assert.equal(summary.openDebt, 1_000_000);
+  assert.equal(summary.openNetBalance, 2_000_000);
+  assert.equal(summary.openCount, 2);
+  assert.equal(summary.settledCount, 1);
+
+  const notes: Note[] = [
+    {
+      id: "n-debt-1",
+      title: "حساب جاری",
+      content: "",
+      folder_id: "f-debt",
+      note_type: "debt",
+      ledger_items: [item5m],
+      created_date: "2026-12-01",
+      updated_at: 1000,
+    },
+    {
+      id: "n-debt-2",
+      title: "بدهی انبار",
+      content: "",
+      folder_id: "f-debt-sub",
+      note_type: "debt",
+      ledger_items: [payableItem, settledLegacyItem],
+      created_date: "2026-12-02",
+      updated_at: 2000,
+    },
+  ];
+  const folders: NoteFolder[] = [
+    { id: "f-debt", name: "مالی", parent_id: null, created_at: 1, updated_at: 1 },
+    { id: "f-debt-sub", name: "زیرپوشه", parent_id: "f-debt", created_at: 2, updated_at: 2 },
+  ];
+
+  const folderSummaryDirect = aggregateFolderDebts(notes, folders, "f-debt", false);
+  assert.equal(folderSummaryDirect.openCredit, 3_000_000);
+  assert.equal(folderSummaryDirect.openDebt, 0);
+  assert.equal(folderSummaryDirect.openNetBalance, 3_000_000);
+
+  const folderSummaryAll = aggregateFolderDebts(notes, folders, "f-debt", true);
+  assert.equal(folderSummaryAll.openCredit, 3_000_000);
+  assert.equal(folderSummaryAll.openDebt, 1_000_000);
+  assert.equal(folderSummaryAll.openNetBalance, 2_000_000);
+
+  // Sorting debt rows by amount uses remaining balance for unsettled items and places settled items consistently after open items
+  const smallOpen: NoteLedgerItem = {
+    id: "d-small",
+    description: "خرد",
+    amount: 2_500_000,
+    kind: "income",
+    settled: false,
+    entry_date: "2026-12-05",
+    timestamp: "۱۴۰۵/۰۹/۱۴",
+  };
+  // Remaining: item5m = 3M (orig 5M), smallOpen = 2.5M, payableItem = 1M, settledLegacyItem = 0 (orig 4M)
+  const sortedDesc = buildLedgerRowsWithBalance(
+    [payableItem, settledLegacyItem, smallOpen, item5m],
+    { sortMode: "amount_desc", noteType: "debt" }
+  );
+  assert.deepEqual(
+    sortedDesc.map((r) => r.item.id),
+    ["d-5m", "d-small", "d-pay", "d-settled"]
+  );
+
+  const sortedAsc = buildLedgerRowsWithBalance(
+    [item5m, settledLegacyItem, smallOpen, payableItem],
+    { sortMode: "amount_asc", noteType: "debt" }
+  );
+  assert.deepEqual(
+    sortedAsc.map((r) => r.item.id),
+    ["d-pay", "d-small", "d-5m", "d-settled"]
+  );
+});
+
+test("debt partial payment auto-settles on full payment, reopens on payment deletion, and preserves Note.history and sync merge", () => {
+  const mockStorage = createMockLocalStorage();
+  (globalThis as any).localStorage = mockStorage;
+
+  const baseItem: NoteLedgerItem = {
+    id: "d-flow",
+    description: "قرض پروژه",
+    person: "محمد",
+    amount: 5_000_000,
+    kind: "income",
+    settled: false,
+    entry_date: "2026-12-01",
+    timestamp: "۱۴۰۵/۰۹/۱۰",
+  };
+
+  const note = NoteStore.create({
+    title: "دفتر طلب",
+    content: "",
+    folder: "all",
+    note_type: "debt",
+    ledger_items: [baseItem],
+    tags: [],
+  });
+
+  // 1) Partial payment: 2,000,000 -> remains unsettled with 3,000,000 remaining
+  const partial1: NoteLedgerItem = {
+    ...baseItem,
+    payments: [
+      {
+        id: "p1",
+        amount: 2_000_000,
+        timestamp: "۱۴۰۵/۰۹/۱۲ · ۱۱:۰۰",
+        entry_date: "2026-12-03",
+        note: "قسط اول",
+      },
+    ],
+  };
+  const afterP1 = NoteStore.update(note.id, { ledger_items: [partial1] });
+  assert.equal(afterP1?.history?.length, 1);
+  assert.equal(afterP1?.history?.[0].ledger_items?.[0].payments, undefined);
+  assert.equal(getLedgerItemRemainingAmount(afterP1?.ledger_items?.[0]), 3_000_000);
+  assert.equal(afterP1?.ledger_items?.[0].settled, false);
+
+  // Explicit snapshot + second update verifies payments deep-cloning inside Note.history
+  NoteStore.saveSnapshot(note.id);
+
+  // 2) Full remaining payment: +3,000,000 -> auto-settled
+  const fullPaidPayments = [
+    ...(partial1.payments || []),
+    {
+      id: "p2",
+      amount: 3_000_000,
+      timestamp: "۱۴۰۵/۰۹/۱۴ · ۱۵:۰۰",
+      entry_date: "2026-12-05",
+      note: "تسویه نهایی",
+    },
+  ];
+  const paidTotal = getLedgerItemPaidAmount({ amount: baseItem.amount, settled: false, payments: fullPaidPayments });
+  const isNowSettled = Math.max(0, baseItem.amount - paidTotal) <= 0;
+  assert.equal(isNowSettled, true);
+
+  const afterP2 = NoteStore.update(note.id, {
+    ledger_items: [
+      {
+        ...baseItem,
+        payments: fullPaidPayments,
+        settled: true,
+        settled_at: "۱۴۰۵/۰۹/۱۴ · ۱۵:۰۰",
+      },
+    ],
+  });
+  assert.equal(afterP2?.ledger_items?.[0].settled, true);
+  assert.equal(getLedgerItemRemainingAmount(afterP2?.ledger_items?.[0]), 0);
+  assert.equal(afterP2?.history?.length, 2);
+  assert.equal(afterP2?.history?.[0].ledger_items?.[0].payments?.length, 1);
+  assert.equal(afterP2?.history?.[0].ledger_items?.[0].payments?.[0].id, "p1");
+
+  // 3) Deleting second payment reopens settled = false and remaining = 3,000,000
+  const remainingPaymentsAfterDelete = fullPaidPayments.filter((p) => p.id !== "p2");
+  const reopenedRemaining = Math.max(
+    0,
+    baseItem.amount -
+      getLedgerItemPaidAmount({
+        amount: baseItem.amount,
+        settled: false,
+        payments: remainingPaymentsAfterDelete,
+      })
+  );
+  assert.equal(reopenedRemaining, 3_000_000);
+  const reopened = NoteStore.update(note.id, {
+    ledger_items: [
+      {
+        ...baseItem,
+        payments: remainingPaymentsAfterDelete,
+        settled: reopenedRemaining <= 0,
+      },
+    ],
+  });
+  assert.equal(reopened?.ledger_items?.[0].settled, false);
+  assert.equal(getLedgerItemRemainingAmount(reopened?.ledger_items?.[0]), 3_000_000);
+
+  // 4) Sync merge preserves payments on winner and conflict snapshots
+  const now = Date.UTC(2026, 11, 10, 12, 0, 0);
+  const merged = buildMergedDatabase(
+    {
+      focusflow_notes: [
+        {
+          id: "n-debt-sync",
+          title: "تست همگام‌سازی",
+          content: "",
+          note_type: "debt",
+          ledger_items: [
+            {
+              ...baseItem,
+              payments: [
+                {
+                  id: "p-local",
+                  amount: 1_000_000,
+                  timestamp: "۱۴۰۵/۰۹/۱۲",
+                  entry_date: "2026-12-03",
+                },
+              ],
+            },
+          ],
+          created_date: "2026-12-01",
+          updated_at: now - 5_000,
+        },
+      ],
+    },
+    {
+      focusflow_notes: [
+        {
+          id: "n-debt-sync",
+          title: "تست همگام‌سازی",
+          content: "",
+          note_type: "debt",
+          ledger_items: [
+            {
+              ...baseItem,
+              payments: [
+                {
+                  id: "p-remote",
+                  amount: 2_000_000,
+                  timestamp: "۱۴۰۵/۰۹/۱۳",
+                  entry_date: "2026-12-04",
+                  note: "واریز بانکی",
+                },
+              ],
+            },
+          ],
+          created_date: "2026-12-01",
+          updated_at: now - 1_000,
+        },
+      ],
+    },
+    now
+  );
+
+  const syncedNote = merged.focusflow_notes.find((n: any) => n.id === "n-debt-sync");
+  assert.equal(syncedNote?.ledger_items?.[0].payments?.[0].id, "p-remote");
+  assert.equal(syncedNote?.ledger_items?.[0].payments?.[0].note, "واریز بانکی");
+  assert.equal(syncedNote?.history?.[0].ledger_items?.[0].payments?.[0].id, "p-local");
+});
+

@@ -60,6 +60,7 @@ export interface SleepLog {
   noiseAvg?: number;
   sleepLatencyMinutes?: number;
   reactionTimeAvgMs?: number;
+  reactionTimeMedianMs?: number;
   reactionTimeBestMs?: number;
   reactionTimeLapses?: number;
   morningAlertness: number; // 1..10
@@ -75,6 +76,7 @@ export interface DailyMorningCheckIn {
   sleepLatencyMinutes?: number;
   morningAlertness: number; // 1..10
   reactionTimeAvgMs?: number;
+  reactionTimeMedianMs?: number;
   reactionTimeBestMs?: number;
   reactionTimeLapses?: number;
   note?: string;
@@ -105,6 +107,7 @@ export interface SleepLogInput {
   noiseAvg?: number;
   sleepLatencyMinutes?: number;
   reactionTimeAvgMs?: number;
+  reactionTimeMedianMs?: number;
   reactionTimeBestMs?: number;
   reactionTimeLapses?: number;
   morningAlertness?: number;
@@ -435,6 +438,10 @@ export function sanitizeSleepLog(raw: Partial<SleepLogInput> | null | undefined)
     min: 50,
     max: 5000,
   });
+  const reactionTimeMedianMs = sanitizeOptionalNumber(raw.reactionTimeMedianMs, {
+    min: 50,
+    max: 5000,
+  });
   const reactionTimeBestMs = sanitizeOptionalNumber(raw.reactionTimeBestMs, {
     min: 50,
     max: 5000,
@@ -480,6 +487,7 @@ export function sanitizeSleepLog(raw: Partial<SleepLogInput> | null | undefined)
     ...(noiseAvg !== undefined ? { noiseAvg } : {}),
     ...(sleepLatencyMinutes !== undefined ? { sleepLatencyMinutes } : {}),
     ...(reactionTimeAvgMs !== undefined ? { reactionTimeAvgMs } : {}),
+    ...(reactionTimeMedianMs !== undefined ? { reactionTimeMedianMs } : {}),
     ...(reactionTimeBestMs !== undefined ? { reactionTimeBestMs } : {}),
     ...(reactionTimeLapses !== undefined ? { reactionTimeLapses } : {}),
     morningAlertness,
@@ -618,6 +626,7 @@ export interface QuickSleepMergeInput {
   morningAlertness?: number;
   sleepLatencyMinutes?: number | null;
   reactionTimeAvgMs?: number;
+  reactionTimeMedianMs?: number;
   reactionTimeBestMs?: number;
   reactionTimeLapses?: number;
   experimentGroup?: "auto" | SleepExperimentGroup;
@@ -643,6 +652,10 @@ function sanitizeDailyMorningCheckIn(
     min: 50,
     max: 5000,
   });
+  const reactionTimeMedianMs = sanitizeOptionalNumber(raw.reactionTimeMedianMs, {
+    min: 50,
+    max: 5000,
+  });
   const reactionTimeBestMs = sanitizeOptionalNumber(raw.reactionTimeBestMs, {
     min: 50,
     max: 5000,
@@ -665,6 +678,7 @@ function sanitizeDailyMorningCheckIn(
     ...(sleepLatencyMinutes !== undefined ? { sleepLatencyMinutes } : {}),
     morningAlertness,
     ...(reactionTimeAvgMs !== undefined ? { reactionTimeAvgMs } : {}),
+    ...(reactionTimeMedianMs !== undefined ? { reactionTimeMedianMs } : {}),
     ...(reactionTimeBestMs !== undefined ? { reactionTimeBestMs } : {}),
     ...(reactionTimeLapses !== undefined ? { reactionTimeLapses } : {}),
     ...(note ? { note } : {}),
@@ -723,6 +737,7 @@ export const SleepDailyCheckInStore = {
     sleepLatencyMinutes?: number | null;
     morningAlertness?: number;
     reactionTimeAvgMs?: number;
+    reactionTimeMedianMs?: number;
     reactionTimeBestMs?: number;
     reactionTimeLapses?: number;
     note?: string;
@@ -763,6 +778,10 @@ export const SleepDailyCheckInStore = {
         input.reactionTimeAvgMs !== undefined
           ? input.reactionTimeAvgMs
           : existing?.reactionTimeAvgMs,
+      reactionTimeMedianMs:
+        input.reactionTimeMedianMs !== undefined
+          ? input.reactionTimeMedianMs
+          : existing?.reactionTimeMedianMs,
       reactionTimeBestMs:
         input.reactionTimeBestMs !== undefined
           ? input.reactionTimeBestMs
@@ -814,6 +833,7 @@ function mergePendingCheckInIntoSleepLog(
     ...log,
     sleepLatencyMinutes: pending.sleepLatencyMinutes ?? log.sleepLatencyMinutes,
     reactionTimeAvgMs: pending.reactionTimeAvgMs ?? log.reactionTimeAvgMs,
+    reactionTimeMedianMs: pending.reactionTimeMedianMs ?? log.reactionTimeMedianMs,
     reactionTimeBestMs: pending.reactionTimeBestMs ?? log.reactionTimeBestMs,
     reactionTimeLapses: pending.reactionTimeLapses ?? log.reactionTimeLapses,
     morningAlertness: resolvedAlertness,
@@ -862,6 +882,7 @@ function mergeSleepLogPair(existing: SleepLog, incoming: SleepLog): SleepLog {
     noiseAvg: primary.noiseAvg ?? secondary.noiseAvg,
     sleepLatencyMinutes: incoming.sleepLatencyMinutes ?? existing.sleepLatencyMinutes,
     reactionTimeAvgMs: incoming.reactionTimeAvgMs ?? existing.reactionTimeAvgMs,
+    reactionTimeMedianMs: incoming.reactionTimeMedianMs ?? existing.reactionTimeMedianMs,
     reactionTimeBestMs: incoming.reactionTimeBestMs ?? existing.reactionTimeBestMs,
     reactionTimeLapses: incoming.reactionTimeLapses ?? existing.reactionTimeLapses,
     morningAlertness: resolvedAlertness,
@@ -1205,6 +1226,10 @@ export const SleepStore = {
           input.reactionTimeAvgMs !== undefined
             ? input.reactionTimeAvgMs
             : existing.reactionTimeAvgMs,
+        reactionTimeMedianMs:
+          input.reactionTimeMedianMs !== undefined
+            ? input.reactionTimeMedianMs
+            : existing.reactionTimeMedianMs,
         reactionTimeBestMs:
           input.reactionTimeBestMs !== undefined
             ? input.reactionTimeBestMs
@@ -1225,6 +1250,7 @@ export const SleepStore = {
     sleepLatencyMinutes?: number | null;
     morningAlertness?: number;
     reactionTimeAvgMs?: number;
+    reactionTimeMedianMs?: number;
     reactionTimeBestMs?: number;
     reactionTimeLapses?: number;
     note?: string;
@@ -1243,6 +1269,7 @@ export const SleepStore = {
         morningAlertness: input.morningAlertness,
         sleepLatencyMinutes: input.sleepLatencyMinutes,
         reactionTimeAvgMs: input.reactionTimeAvgMs,
+        reactionTimeMedianMs: input.reactionTimeMedianMs,
         reactionTimeBestMs: input.reactionTimeBestMs,
         reactionTimeLapses: input.reactionTimeLapses,
         note: input.note,
@@ -1257,6 +1284,7 @@ export const SleepStore = {
       sleepLatencyMinutes: input.sleepLatencyMinutes,
       morningAlertness: input.morningAlertness,
       reactionTimeAvgMs: input.reactionTimeAvgMs,
+      reactionTimeMedianMs: input.reactionTimeMedianMs,
       reactionTimeBestMs: input.reactionTimeBestMs,
       reactionTimeLapses: input.reactionTimeLapses,
       note: input.note,
@@ -1273,6 +1301,7 @@ export const SleepStore = {
     sleepLatencyMinutes?: number | null;
     morningAlertness?: number;
     reactionTimeAvgMs?: number;
+    reactionTimeMedianMs?: number;
     reactionTimeBestMs?: number;
     reactionTimeLapses?: number;
     experimentGroup?: "auto" | SleepExperimentGroup;
@@ -1289,6 +1318,7 @@ export const SleepStore = {
         morningAlertness: input.morningAlertness,
         sleepLatencyMinutes: input.sleepLatencyMinutes,
         reactionTimeAvgMs: input.reactionTimeAvgMs,
+        reactionTimeMedianMs: input.reactionTimeMedianMs,
         reactionTimeBestMs: input.reactionTimeBestMs,
         reactionTimeLapses: input.reactionTimeLapses,
         experimentGroup: input.experimentGroup,
@@ -1306,6 +1336,7 @@ export const SleepStore = {
       sleepLatencyMinutes: input.sleepLatencyMinutes,
       morningAlertness: input.morningAlertness,
       reactionTimeAvgMs: input.reactionTimeAvgMs,
+      reactionTimeMedianMs: input.reactionTimeMedianMs,
       reactionTimeBestMs: input.reactionTimeBestMs,
       reactionTimeLapses: input.reactionTimeLapses,
       note: input.note,
@@ -1373,6 +1404,7 @@ export const SleepStore = {
           merged.noiseAvg !== existing.noiseAvg ||
           merged.sleepLatencyMinutes !== existing.sleepLatencyMinutes ||
           merged.reactionTimeAvgMs !== existing.reactionTimeAvgMs ||
+          merged.reactionTimeMedianMs !== existing.reactionTimeMedianMs ||
           merged.reactionTimeBestMs !== existing.reactionTimeBestMs ||
           merged.reactionTimeLapses !== existing.reactionTimeLapses ||
           merged.morningAlertness !== existing.morningAlertness ||
@@ -2728,7 +2760,7 @@ export function formatSleepBriefingSection(options?: {
           l.sleepLatencyMinutes !== undefined ? ` | latency=${l.sleepLatencyMinutes}m` : "";
         const pvtPart =
           l.reactionTimeAvgMs !== undefined
-            ? ` | PVT=${l.reactionTimeAvgMs}ms (best=${l.reactionTimeBestMs ?? "—"}ms, lapses=${l.reactionTimeLapses ?? 0})`
+            ? ` | PVT=${l.reactionTimeAvgMs}ms (${l.reactionTimeMedianMs !== undefined ? `median=${l.reactionTimeMedianMs}ms, ` : ""}best=${l.reactionTimeBestMs ?? "—"}ms, lapses=${l.reactionTimeLapses ?? 0})`
             : "";
 
         lines.push(
@@ -2748,7 +2780,7 @@ export function formatSleepBriefingSection(options?: {
         c.sleepLatencyMinutes !== undefined ? ` | latency=${c.sleepLatencyMinutes}m` : "";
       const pvtPart =
         c.reactionTimeAvgMs !== undefined
-          ? ` | PVT=${c.reactionTimeAvgMs}ms (best=${c.reactionTimeBestMs ?? "—"}ms, lapses=${c.reactionTimeLapses ?? 0})`
+          ? ` | PVT=${c.reactionTimeAvgMs}ms (${c.reactionTimeMedianMs !== undefined ? `median=${c.reactionTimeMedianMs}ms, ` : ""}best=${c.reactionTimeBestMs ?? "—"}ms, lapses=${c.reactionTimeLapses ?? 0})`
           : "";
       lines.push(
         `    • ${toShamsiShort(c.date)} (${c.date}) [pending_sleep_sync]: سرحالی=${c.morningAlertness}/10${latPart}${pvtPart}${c.note ? ` | یادداشت="${c.note}"` : ""}`

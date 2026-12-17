@@ -200,6 +200,7 @@ export default function SleepView() {
       sleepLatencyMinutes: parsedLatency.value ?? null,
       morningAlertness,
       reactionTimeAvgMs: pvtDraft?.avgMs,
+      reactionTimeMedianMs: pvtDraft?.medianMs,
       reactionTimeBestMs: pvtDraft?.bestMs,
       reactionTimeLapses: pvtDraft?.lapses,
       note: noteText.trim() || undefined,
@@ -234,6 +235,7 @@ export default function SleepView() {
         sleepLatencyMinutes: parsedLatency.valid ? parsedLatency.value : undefined,
         morningAlertness,
         reactionTimeAvgMs: result.avgMs,
+        reactionTimeMedianMs: result.medianMs,
         reactionTimeBestMs: result.bestMs,
         reactionTimeLapses: result.lapses,
       });
@@ -331,12 +333,14 @@ export default function SleepView() {
   const savedPvtForDate = importedNightForDate
     ? {
         avgMs: importedNightForDate.reactionTimeAvgMs,
+        medianMs: importedNightForDate.reactionTimeMedianMs,
         bestMs: importedNightForDate.reactionTimeBestMs,
         lapses: importedNightForDate.reactionTimeLapses,
       }
     : pendingCheckInForDate
       ? {
           avgMs: pendingCheckInForDate.reactionTimeAvgMs,
+          medianMs: pendingCheckInForDate.reactionTimeMedianMs,
           bestMs: pendingCheckInForDate.reactionTimeBestMs,
           lapses: pendingCheckInForDate.reactionTimeLapses,
         }
@@ -881,6 +885,9 @@ export default function SleepView() {
                           {c.reactionTimeAvgMs !== undefined && (
                             <span className="text-[11px] font-mono tabular-nums text-emerald-400">
                               · واکنش: {toPersianDigits(c.reactionTimeAvgMs)}ms
+                              {c.reactionTimeMedianMs !== undefined
+                                ? ` (میانه ${toPersianDigits(c.reactionTimeMedianMs)}ms)`
+                                : ""}
                             </span>
                           )}
                         </div>
@@ -999,8 +1006,17 @@ export default function SleepView() {
                           {log.reactionTimeAvgMs !== undefined && (
                             <span className="text-emerald-400">
                               · واکنش: {toPersianDigits(log.reactionTimeAvgMs)}ms
-                              {log.reactionTimeBestMs !== undefined
-                                ? ` (بهترین ${toPersianDigits(log.reactionTimeBestMs)}ms)`
+                              {log.reactionTimeMedianMs !== undefined || log.reactionTimeBestMs !== undefined
+                                ? ` (${[
+                                    log.reactionTimeMedianMs !== undefined
+                                      ? `میانه ${toPersianDigits(log.reactionTimeMedianMs)}ms`
+                                      : "",
+                                    log.reactionTimeBestMs !== undefined
+                                      ? `بهترین ${toPersianDigits(log.reactionTimeBestMs)}ms`
+                                      : "",
+                                  ]
+                                    .filter(Boolean)
+                                    .join("، ")})`
                                 : ""}
                             </span>
                           )}

@@ -15,7 +15,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { NoteLedgerItem, confirmAndDelete } from "@/lib/store";
+import { NoteLedgerItem, NoteLedgerPayment, confirmAndDelete } from "@/lib/store";
 import {
   LedgerRowSortMode,
   applyAmountCommaBackspace,
@@ -28,6 +28,8 @@ import {
   formatToman,
   formatTomanNumber,
   getAmountCaretIndexForCount,
+  getLedgerItemPaidFromPayments,
+  getLedgerItemRemainingAmount,
   normalizeJalaliDatesInTitle,
   parseAmountExpression,
   parseJalaliDateFromTitle,
@@ -78,6 +80,10 @@ function generateLedgerItemId(): string {
   return `lg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function generateLedgerPaymentId(): string {
+  return `lgp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
 export default function NoteLedgerEditor({
   noteId,
   noteType,
@@ -123,6 +129,12 @@ export default function NoteLedgerEditor({
   const [editDatePickerOpen, setEditDatePickerOpen] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
+  // Partial payment / settlement form state (debt notes only)
+  const [payingRowId, setPayingRowId] = useState<string | null>(null);
+  const [payAmountRaw, setPayAmountRaw] = useState("");
+  const [payNoteRaw, setPayNoteRaw] = useState("");
+  const [payError, setPayError] = useState<string | null>(null);
+
   const [undoDeleted, setUndoDeleted] = useState<{
     item: NoteLedgerItem;
     index: number;
@@ -134,6 +146,7 @@ export default function NoteLedgerEditor({
   const editDescTextareaRef = useRef<HTMLTextAreaElement>(null);
   const editAmountInputRef = useRef<HTMLInputElement>(null);
   const editDateInputRef = useRef<HTMLInputElement>(null);
+  const payAmountInputRef = useRef<HTMLInputElement>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -153,22 +166,35 @@ export default function NoteLedgerEditor({
     setEditDraftDate("");
     setEditDatePickerOpen(false);
     setEditError(null);
+    setPayingRowId(null);
+    setPayAmountRaw("");
+    setPayNoteRaw("");
+    setPayError(null);
     setUndoDeleted(null);
   }, [noteId, noteType]);
 
-  // Clear row edit state if the edited row no longer exists (e.g., deleted externally)
+  // Clear row edit / partial-payment state if target row no longer exists or becomes settled
   useEffect(() => {
     if (editingRowId && !items.some((it) => it.id === editingRowId)) {
       setEditingRowId(null);
       setEditDatePickerOpen(false);
       setEditError(null);
     }
-  }, [items, editingRowId]);
+    if (payingRowId) {
+      const target = items.find((it) => it.id === payingRowId);
+      if (!target || target.settled || getLedgerItemRemainingAmount(target) <= 0) {
+        setPayingRowId(null);
+        setPayAmountRaw("");
+        setPayNoteRaw("");
+        setPayError(null);
+      }
+    }
+  }, [items, editingRowId, payingRowId]);
 
   useEffect(() => {
-    const isLocked = editingRowId !== null || newDatePickerOpen;
+    const isLocked = editingRowId !== null || payingRowId !== null || newDatePickerOpen;
     onEditingLockChange?.(isLocked);
-  }, [editingRowId, newDatePickerOpen, onEditingLockChange]);
+  }, [editingRowId, payingRowId, newDatePickerOpen, onEditingLockChange]);
 
   useEffect(() => {
     return () => {
@@ -248,6 +274,17 @@ export default function NoteLedgerEditor({
     return null;
   }, [editDraftAmount]);
 
+  const payEvaluatedPreview = useMemo(() => {
+    const trimmed = payAmountRaw.trim();
+    if (!trimmed) return null;
+    const val = parseAmountExpression(trimmed);
+    const hasOperator = /[+\-*/×÷]/.test(trimmed);
+    if (val !== null && hasOperator) {
+      return val;
+    }
+    return null;
+  }, [payAmountRaw]);
+
   const quickAddPickerValue = useMemo(() => {
     if (!newDateRaw.trim()) return "";
     const parsed = parseJalaliDateInput(newDateRaw, todayGreg);
@@ -263,12 +300,13 @@ export default function NoteLedgerEditor({
   const rowsWithMeta = useMemo(() => {
     const sorted = buildLedgerRowsWithBalance(items, {
       sortMode: rowSortMode,
+      noteType,
     });
     if (!isDebtMode) return sorted;
     return sorted.filter((entry) =>
       filterMode === "unsettled" ? !entry.item.settled : true
     );
-  }, [items, rowSortMode, filterMode, isDebtMode]);
+  }, [items, rowSortMode, noteType, filterMode, isDebtMode]);
 
   const titleHasDate = useMemo(
     () => Boolean(parseJalaliDateFromTitle(draftTitle)),
@@ -330,6 +368,157 @@ export default function NoteLedgerEditor({
     requestAnimationFrame(() => descInputRef.current?.focus());
   };
 
+  const cancelPartialPayment = () => {
+    setPayingRowId(null);
+    setPayAmountRaw("");
+    setPayNoteRaw("");
+    setPayError(null);
+  };
+
+  const startPartialPayment = (item: NoteLedgerItem) => {
+    if (!isDebtMode || item.settled || getLedgerItemRemainingAmount(item) <= 0) return;
+    cancelEditingRow();
+    setPayingRowId(item.id);
+    setPayAmountRaw("");
+    setPayNoteRaw("");
+    setPayError(null);
+    requestAnimationFrame(() => payAmountInputRef.current?.focus());
+  };
+
+  const submitPartialPayment = (item: NoteLedgerItem) => {
+    if (!isDebtMode || payingRowId !== item.id) return;
+    const remainingAmount = getLedgerItemRemainingAmount(item);
+    if (remainingAmount <= 0 || item.settled) {
+      cancelPartialPayment();
+      return;
+    }
+
+    const parsedAmount = parseAmountExpression(payAmountRaw);
+    if (parsedAmount === null || parsedAmount <= 0) {
+      setPayError("مبلغ معتبر وارد کنید (مثلاً ۵۰۰,۰۰۰)");
+      return;
+    }
+    if (parsedAmount > remainingAmount) {
+      setPayError(
+        `مبلغ نمی‌تواند بیشتر از مانده (${formatToman(remainingAmount)}) باشد`
+      );
+      return;
+    }
+
+    const freshToday = getGregorianToday();
+    const nowStamp = buildLedgerTimestamp(freshToday);
+    const trimmedNote = payNoteRaw.trim();
+    const nextPayment: NoteLedgerPayment = {
+      id: generateLedgerPaymentId(),
+      amount: parsedAmount,
+      timestamp: nowStamp,
+      entry_date: freshToday,
+      ...(trimmedNote ? { note: trimmedNote } : {}),
+    };
+
+    const nextItems = items.map((it) => {
+      if (it.id !== item.id) return it;
+      const existingPayments = Array.isArray(it.payments) ? it.payments : [];
+      const nextPayments = [...existingPayments, nextPayment];
+      const totalPaid = getLedgerItemPaidFromPayments({ payments: nextPayments });
+      const nextRemaining = Math.max(0, Math.round(it.amount) - totalPaid);
+      const isNowSettled = nextRemaining <= 0;
+      const { settled_at: _prevSettledAt, ...rest } = it;
+      return {
+        ...rest,
+        payments: nextPayments,
+        settled: isNowSettled,
+        ...(isNowSettled ? { settled_at: nowStamp } : {}),
+      };
+    });
+
+    onItemsChangeImmediate(nextItems);
+    cancelPartialPayment();
+  };
+
+  const handleDeletePayment = (item: NoteLedgerItem, payment: NoteLedgerPayment) => {
+    if (!isDebtMode) return;
+    const verb = item.kind === "income" ? "دریافت جزئی" : "پرداخت جزئی";
+    const label = `${verb}: ${formatToman(payment.amount)} (${item.description || "بدون شرح"})`;
+    confirmAndDelete(label, () => {
+      const nextItems = items.map((it) => {
+        if (it.id !== item.id) return it;
+        const currentPayments = Array.isArray(it.payments) ? it.payments : [];
+        const nextPayments = currentPayments.filter((p) => p.id !== payment.id);
+        const totalPaid = getLedgerItemPaidFromPayments({ payments: nextPayments });
+        const nextRemaining = Math.max(0, Math.round(it.amount) - totalPaid);
+        const isNowSettled = nextRemaining <= 0;
+        const { payments: _oldPayments, settled_at: _oldSettledAt, ...rest } = it;
+        return {
+          ...rest,
+          ...(nextPayments.length > 0 ? { payments: nextPayments } : {}),
+          settled: isNowSettled,
+          ...(isNowSettled && it.settled_at ? { settled_at: it.settled_at } : {}),
+        };
+      });
+      onItemsChangeImmediate(nextItems);
+    });
+  };
+
+  const handlePayAmountChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    const rawCaret = e.target.selectionStart ?? raw.length;
+    const meaningfulCount = countMeaningfulAmountCharsBefore(raw, rawCaret);
+    const formatted = formatAmountInputLive(raw);
+    const nextCaret = getAmountCaretIndexForCount(formatted, meaningfulCount);
+
+    setPayAmountRaw(formatted);
+    if (payError) setPayError(null);
+
+    requestAnimationFrame(() => {
+      const input = payAmountInputRef.current;
+      if (input && document.activeElement === input) {
+        input.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
+  const handlePayAmountKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    item: NoteLedgerItem
+  ) => {
+    if (
+      !e.nativeEvent.isComposing &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (e.code === "Enter" || e.code === "NumpadEnter")
+    ) {
+      e.preventDefault();
+      submitPartialPayment(item);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelPartialPayment();
+      return;
+    }
+    if (e.key === "Backspace") {
+      const input = e.currentTarget;
+      const selStart = input.selectionStart ?? 0;
+      const selEnd = input.selectionEnd ?? selStart;
+      const handled = applyAmountCommaBackspace(payAmountRaw, selStart, selEnd);
+      if (handled) {
+        e.preventDefault();
+        setPayAmountRaw(handled.nextValue);
+        if (payError) setPayError(null);
+        requestAnimationFrame(() => {
+          const target = payAmountInputRef.current;
+          if (target && document.activeElement === target) {
+            target.setSelectionRange(handled.nextCaret, handled.nextCaret);
+          }
+        });
+      }
+    }
+  };
+
   const handleToggleSettled = (itemId: string) => {
     if (!isDebtMode) return;
     const nowStamp = buildLedgerTimestamp();
@@ -346,6 +535,7 @@ export default function NoteLedgerEditor({
   };
 
   const startEditingRow = (item: NoteLedgerItem, resolvedDate: string) => {
+    cancelPartialPayment();
     setEditingRowId(item.id);
     setEditDraftDesc(item.description || "");
     setEditDraftPerson(item.person || "");
@@ -405,7 +595,19 @@ export default function NoteLedgerEditor({
     const nextItems = sortLedgerItemsChronologically(
       items.map((it) => {
         if (it.id !== item.id) return it;
-        const { person: _oldPerson, ...rest } = it;
+        const { person: _oldPerson, settled_at: oldSettledAt, ...rest } = it;
+        const paidFromPayments = isDebtMode ? getLedgerItemPaidFromPayments(it) : 0;
+        let nextSettled = it.settled;
+        let nextSettledAt = oldSettledAt;
+        if (isDebtMode) {
+          if (paidFromPayments >= parsedAmount) {
+            nextSettled = true;
+            nextSettledAt = oldSettledAt || buildLedgerTimestamp(freshToday);
+          } else if (paidFromPayments > 0) {
+            nextSettled = false;
+            nextSettledAt = undefined;
+          }
+        }
         return {
           ...rest,
           description: nextDesc,
@@ -413,6 +615,8 @@ export default function NoteLedgerEditor({
           amount: parsedAmount,
           entry_date: gregDate,
           timestamp: nextStamp,
+          settled: nextSettled,
+          ...(nextSettled && nextSettledAt ? { settled_at: nextSettledAt } : {}),
         };
       })
     );
@@ -1618,7 +1822,14 @@ export default function NoteLedgerEditor({
                 );
               }
 
-              /* DEBT (طلب و بدهی) ROW — settle checkbox interactive, row text/person/amount/date strictly read-only until Pencil clicked */
+              /* DEBT (طلب و بدهی) ROW — settle checkbox & partial payment interactive, row text/person/amount/date strictly read-only until Pencil clicked */
+              const paidFromPayments = getLedgerItemPaidFromPayments(item);
+              const remainingAmount = getLedgerItemRemainingAmount(item);
+              const payments = Array.isArray(item.payments) ? item.payments : [];
+              const hasPartialPaidOpen = paidFromPayments > 0 && !item.settled;
+              const isPayingThisRow = payingRowId === item.id;
+              const canReceivePartial = !item.settled && remainingAmount > 0;
+
               return (
                 <div
                   key={item.id}
@@ -1687,28 +1898,75 @@ export default function NoteLedgerEditor({
                     </button>
                   </div>
 
-                  {/* Static Kind Badge (طلب / بدهی) + Read-only Amount */}
-                  <div className="col-span-6 sm:col-span-3 sm:order-3 flex items-center justify-start sm:justify-end gap-1.5 pt-0.5">
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 cursor-default select-none ${
-                        isIncome
-                          ? "bg-emerald-500/12 text-emerald-500"
-                          : "bg-rose-500/12 text-rose-500"
-                      }`}
-                      title={isIncome ? "طلب (ثابت)" : "بدهی (ثابت)"}
-                    >
-                      {isIncome ? "طلب" : "بدهی"}
-                    </span>
+                  {/* Static Kind Badge (طلب / بدهی) + Remaining / Original Amount + Partial Payment Trigger */}
+                  <div className="col-span-6 sm:col-span-3 sm:order-3 flex flex-col items-start sm:items-end gap-1 pt-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-start sm:justify-end gap-1.5">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 cursor-default select-none ${
+                          isIncome
+                            ? "bg-emerald-500/12 text-emerald-500"
+                            : "bg-rose-500/12 text-rose-500"
+                        }`}
+                        title={isIncome ? "طلب (ثابت)" : "بدهی (ثابت)"}
+                      >
+                        {isIncome ? "طلب" : "بدهی"}
+                      </span>
 
-                    <span
-                      dir="ltr"
-                      className={`text-xs font-mono tabular-nums font-bold select-text ${
-                        isIncome ? "text-emerald-500" : "text-rose-500"
-                      } ${item.settled ? "opacity-60 line-through" : ""}`}
-                    >
-                      {formatTomanNumber(item.amount)}{" "}
-                      <span className="text-[10px] font-sans font-normal opacity-75">تومان</span>
-                    </span>
+                      {hasPartialPaidOpen ? (
+                        <span
+                          dir="ltr"
+                          className={`text-xs font-mono tabular-nums font-bold select-text ${
+                            isIncome ? "text-emerald-500" : "text-rose-500"
+                          }`}
+                        >
+                          {formatTomanNumber(remainingAmount)}{" "}
+                          <span className="text-[10px] font-sans font-semibold">تومان</span>{" "}
+                          <span className="text-[10px] font-sans font-medium opacity-80">
+                            :مانده
+                          </span>
+                        </span>
+                      ) : (
+                        <span
+                          dir="ltr"
+                          className={`text-xs font-mono tabular-nums font-bold select-text ${
+                            isIncome ? "text-emerald-500" : "text-rose-500"
+                          } ${item.settled ? "opacity-60 line-through" : ""}`}
+                        >
+                          {formatTomanNumber(item.amount)}{" "}
+                          <span className="text-[10px] font-sans font-normal opacity-75">تومان</span>
+                        </span>
+                      )}
+                    </div>
+
+                    {hasPartialPaidOpen && (
+                      <div
+                        className="text-[10px] font-mono tabular-nums opacity-75 text-right sm:text-left"
+                        style={{ color: fgMuted }}
+                      >
+                        کل: {formatTomanNumber(item.amount)} ·{" "}
+                        {isIncome ? "دریافت‌شده" : "پرداخت‌شده"}: {formatTomanNumber(paidFromPayments)}
+                      </div>
+                    )}
+
+                    {canReceivePartial && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isPayingThisRow ? cancelPartialPayment() : startPartialPayment(item)
+                        }
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition-colors cursor-pointer ${
+                          isPayingThisRow
+                            ? isDark
+                              ? "border-indigo-500/50 bg-indigo-500/20 text-indigo-300"
+                              : "border-indigo-300 bg-indigo-50 text-indigo-700"
+                            : isIncome
+                              ? "border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500"
+                              : "border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400"
+                        }`}
+                      >
+                        <span>{isIncome ? "+ دریافت" : "+ پرداخت"}</span>
+                      </button>
+                    )}
                   </div>
 
                   {/* Read-only Jalali Date & Settled At */}
@@ -1755,6 +2013,202 @@ export default function NoteLedgerEditor({
                       <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
                     </button>
                   </div>
+
+                  {/* Inline Partial Payment Form */}
+                  {isPayingThisRow && (
+                    <div
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          cancelPartialPayment();
+                        }
+                      }}
+                      className="col-span-12 sm:order-6 mt-1.5 rounded-xl border p-2.5 space-y-2"
+                      style={{
+                        borderColor: isDark ? "rgba(99,102,241,0.35)" : "rgba(99,102,241,0.28)",
+                        backgroundColor: cardSurface,
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold" style={{ color: fg }}>
+                          {isIncome ? "ثبت دریافت جزئی" : "ثبت پرداخت جزئی"}
+                          <span className="mx-1.5 opacity-40">·</span>
+                          <span className="font-mono tabular-nums font-medium" style={{ color: fgMuted }}>
+                            مانده قابل تسویه: {formatToman(remainingAmount)}
+                          </span>
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayAmountRaw(formatAmountInputLive(String(remainingAmount)));
+                            if (payError) setPayError(null);
+                            requestAnimationFrame(() => payAmountInputRef.current?.focus());
+                          }}
+                          className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition-colors cursor-pointer ${hoverBgClass}`}
+                          style={{ borderColor: borderHairline, color: fg }}
+                        >
+                          کل مانده
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                        <div
+                          className="sm:col-span-5 flex items-center gap-1.5 rounded-xl px-2.5 h-8 border min-w-0"
+                          style={{ backgroundColor: inputBg, borderColor: borderHairline }}
+                        >
+                          <input
+                            ref={payAmountInputRef}
+                            type="text"
+                            inputMode="text"
+                            dir="ltr"
+                            value={payAmountRaw}
+                            onChange={handlePayAmountChange}
+                            onKeyDown={(e) => handlePayAmountKeyDown(e, item)}
+                            onBlur={() => {
+                              if (payEvaluatedPreview !== null) {
+                                setPayAmountRaw(formatAmountInputLive(String(payEvaluatedPreview)));
+                              }
+                            }}
+                            placeholder="مبلغ (مثلاً ۵۰۰,۰۰۰)"
+                            aria-label="مبلغ پرداخت یا دریافت جزئی"
+                            className="w-full min-w-0 h-full bg-transparent outline-none text-xs font-mono tabular-nums text-left"
+                            style={{ color: fg }}
+                          />
+                          <span className="text-[10px] shrink-0 opacity-65" style={{ color: fgMuted }}>
+                            تومان
+                          </span>
+                        </div>
+
+                        <input
+                          type="text"
+                          value={payNoteRaw}
+                          onChange={(e) => {
+                            setPayNoteRaw(e.target.value);
+                            if (payError) setPayError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (
+                              !e.nativeEvent.isComposing &&
+                              !e.ctrlKey &&
+                              !e.metaKey &&
+                              !e.altKey &&
+                              !e.shiftKey &&
+                              (e.code === "Enter" || e.code === "NumpadEnter")
+                            ) {
+                              e.preventDefault();
+                              submitPartialPayment(item);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              cancelPartialPayment();
+                            }
+                          }}
+                          placeholder="یادداشت (اختیاری، مثلاً کارت به کارت)..."
+                          aria-label="یادداشت پرداخت جزئی"
+                          className="sm:col-span-4 w-full min-w-0 h-8 rounded-xl px-2.5 text-xs outline-none border"
+                          style={{ backgroundColor: inputBg, borderColor: borderHairline, color: fg }}
+                        />
+
+                        <div className="sm:col-span-3 flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={cancelPartialPayment}
+                            className={`inline-flex items-center gap-1 px-2.5 h-8 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${hoverBgClass}`}
+                            style={{ borderColor: borderHairline, color: fgMuted }}
+                          >
+                            <X className="h-3 w-3" strokeWidth={1.75} />
+                            <span>انصراف</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => submitPartialPayment(item)}
+                            className="inline-flex items-center gap-1 px-3 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                          >
+                            <Check className="h-3 w-3" strokeWidth={2} />
+                            <span>ثبت</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {(payEvaluatedPreview !== null || payError) && (
+                        <div className="flex items-center justify-between px-0.5 text-[11px]">
+                          {payError ? (
+                            <span className="text-rose-400 font-medium">{payError}</span>
+                          ) : (
+                            <span className="font-mono tabular-nums opacity-85" style={{ color: fgMuted }}>
+                              = {formatToman(payEvaluatedPreview!)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Recorded Partial Payments Sub-list */}
+                  {payments.length > 0 && (
+                    <div
+                      className="col-span-12 sm:order-7 mt-1 pr-2.5 mr-2 border-r-2 space-y-1"
+                      style={{
+                        borderColor: isIncome
+                          ? "rgba(16,185,129,0.35)"
+                          : "rgba(244,63,94,0.35)",
+                      }}
+                    >
+                      {payments.map((payment) => {
+                        const payDateLabel = payment.entry_date
+                          ? toShamsiShort(payment.entry_date)
+                          : payment.timestamp;
+                        const payTimePart = extractLedgerItemTime(payment.timestamp);
+                        return (
+                          <div
+                            key={payment.id}
+                            className="flex items-center justify-between gap-2 text-[11px] py-0.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                              <span
+                                className={`font-semibold ${
+                                  isIncome ? "text-emerald-500" : "text-rose-400"
+                                }`}
+                              >
+                                {isIncome ? "دریافت" : "پرداخت"}
+                              </span>
+                              <span
+                                dir="ltr"
+                                className="font-mono tabular-nums font-bold"
+                                style={{ color: fg }}
+                              >
+                                {formatToman(payment.amount)}
+                              </span>
+                              <span
+                                className="text-[10px] font-mono tabular-nums opacity-75"
+                                style={{ color: fgMuted }}
+                              >
+                                {payDateLabel}
+                                {payment.entry_date && payTimePart ? ` · ${payTimePart}` : ""}
+                              </span>
+                              {payment.note?.trim() && (
+                                <span className="opacity-80 break-words" style={{ color: fgMuted }}>
+                                  — {payment.note.trim()}
+                                </span>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePayment(item, payment)}
+                              className="p-1 rounded-md hover:bg-rose-500/15 text-rose-400 opacity-75 hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+                              title="حذف این پرداخت جزئی"
+                              aria-label="حذف این پرداخت جزئی"
+                            >
+                              <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}

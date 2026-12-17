@@ -108,12 +108,12 @@ public class StayFocusedCallService extends Service {
                 boolean keyguardLocked = MainActivity.isDeviceKeyguardLocked(appCtx);
                 boolean canOverlay = StayFocusedOverlayManager.canDrawOverlays(appCtx);
                 if (isRinging) {
+                    if (canOverlay && !keyguardLocked && !CallGuardState.isIncomingCallActivityVisible) {
+                        StayFocusedOverlayManager.showOverlay(appCtx);
+                    }
                     if (nowRt - lastAutoBringToFrontMs >= AUTO_RELAUNCH_COOLDOWN_MS) {
                         lastAutoBringToFrontMs = nowRt;
                         IncomingCallActivity.launchFromBackground(appCtx);
-                    }
-                    if (canOverlay && !keyguardLocked && !CallGuardState.isIncomingCallActivityVisible) {
-                        StayFocusedOverlayManager.showOverlay(appCtx);
                     }
                 } else if (StayFocusedOverlayManager.shouldAutoBringMainActivityToFront()) {
                     if (keyguardLocked || !canOverlay) {

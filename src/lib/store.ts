@@ -147,6 +147,14 @@ export interface TimelineActivityEntry {
 export type NoteSortMode = "date_desc" | "date_asc" | "updated_desc" | "title_asc";
 export type NoteType = "text" | "ledger" | "debt";
 
+export interface NoteLedgerPayment {
+  id: string;
+  amount: number;
+  timestamp: string;
+  entry_date?: string; // ISO Gregorian YYYY-MM-DD
+  note?: string;
+}
+
 export interface NoteLedgerItem {
   id: string;
   description: string;
@@ -157,6 +165,7 @@ export interface NoteLedgerItem {
   timestamp: string;
   entry_date?: string; // ISO Gregorian YYYY-MM-DD
   settled_at?: string;
+  payments?: NoteLedgerPayment[];
 }
 
 export interface NoteVersion {
@@ -1323,7 +1332,12 @@ const NOTE_HISTORY_CHAR_DELTA = 60;
 
 function cloneLedgerItems(items?: ReadonlyArray<NoteLedgerItem>): NoteLedgerItem[] | undefined {
   if (!Array.isArray(items)) return undefined;
-  return items.map((item) => ({ ...item }));
+  return items.map((item) => ({
+    ...item,
+    ...(Array.isArray(item.payments)
+      ? { payments: item.payments.map((p: NoteLedgerPayment) => ({ ...p })) }
+      : {}),
+  }));
 }
 
 function areLedgerItemsEqual(
@@ -1348,6 +1362,22 @@ function areLedgerItemsEqual(
       (x.settled_at || "") !== (y.settled_at || "")
     ) {
       return false;
+    }
+    const payA = Array.isArray(x.payments) ? x.payments : [];
+    const payB = Array.isArray(y.payments) ? y.payments : [];
+    if (payA.length !== payB.length) return false;
+    for (let j = 0; j < payA.length; j++) {
+      const pa = payA[j];
+      const pb = payB[j];
+      if (
+        pa.id !== pb.id ||
+        pa.amount !== pb.amount ||
+        pa.timestamp !== pb.timestamp ||
+        (pa.entry_date || "") !== (pb.entry_date || "") ||
+        (pa.note || "") !== (pb.note || "")
+      ) {
+        return false;
+      }
     }
   }
   return true;
