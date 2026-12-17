@@ -181,6 +181,31 @@ public class IncomingCallActivity extends Activity {
             optionsBundle = opts.toBundle();
         }
 
+        if (StayFocusedOverlayManager.canDrawOverlays(appContext)) {
+            try {
+                appContext.startActivity(intent);
+                return true;
+            } catch (Throwable ignored) {}
+
+            try {
+                PendingIntent pendingIntent = PendingIntent.getActivity(
+                    appContext,
+                    1952,
+                    intent,
+                    piFlags,
+                    optionsBundle
+                );
+                if (optionsBundle != null) {
+                    pendingIntent.send(appContext, 0, null, null, null, null, optionsBundle);
+                } else {
+                    pendingIntent.send();
+                }
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
         try {
             PendingIntent pendingIntent = PendingIntent.getActivity(
                 appContext,
@@ -503,7 +528,8 @@ public class IncomingCallActivity extends Activity {
             + "|" + CallGuardState.timerTargetSec
             + "|" + CallGuardState.timerStartedAt
             + "|" + CallGuardState.isPreview
-            + "|" + CallGuardState.whitelistedAppsJson;
+            + "|" + CallGuardState.whitelistedAppsJson
+            + "|" + StayFocusedOverlayManager.isGuidedLaunchBlockedFallbackVisible();
     }
 
     private void renderCurrentState(boolean force) {
@@ -810,6 +836,15 @@ public class IncomingCallActivity extends Activity {
         LinearLayout container = contentContainer;
         container.setGravity(Gravity.CENTER);
 
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(true);
+
+        LinearLayout scrollInner = new LinearLayout(this);
+        scrollInner.setOrientation(LinearLayout.VERTICAL);
+        scrollInner.setGravity(Gravity.CENTER);
+        scrollInner.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -944,9 +979,17 @@ public class IncomingCallActivity extends Activity {
             renderWhitelistedAppsSection(card, false);
         }
 
-        container.addView(card, new LinearLayout.LayoutParams(
+        scrollInner.addView(card, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        scroll.addView(scrollInner, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        container.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
         ));
     }
 
@@ -1335,6 +1378,29 @@ public class IncomingCallActivity extends Activity {
     }
 
     private void renderGuidedViewsContent(LinearLayout card, boolean alreadyInGuidedMode) {
+        if (alreadyInGuidedMode && StayFocusedOverlayManager.isGuidedLaunchBlockedFallbackVisible()) {
+            TextView blockedBanner = new TextView(this);
+            blockedBanner.setText(
+                "باز شدن خودکار FocusFlow توسط سیستم محدود شد. نوتیفیکیشن «ورود به FocusFlow» در بالای صفحه ارسال شد — روی نوتیفیکیشن ضربه بزنید."
+            );
+            blockedBanner.setTextColor(COLOR_AMBER);
+            blockedBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            blockedBanner.setTypeface(Typeface.DEFAULT_BOLD);
+            blockedBanner.setLineSpacing(dp(3), 1.2f);
+            blockedBanner.setPadding(dp(12), dp(10), dp(12), dp(10));
+            GradientDrawable bannerBg = new GradientDrawable();
+            bannerBg.setColor(COLOR_AMBER_BG);
+            bannerBg.setCornerRadius(dp(10));
+            bannerBg.setStroke(dp(1), COLOR_AMBER_BORDER);
+            blockedBanner.setBackground(bannerBg);
+            LinearLayout.LayoutParams bannerP = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            bannerP.bottomMargin = dp(10);
+            card.addView(blockedBanner, bannerP);
+        }
+
         Button enterBtn = createStyledButton(
             "ورود به صفحات مجاز FocusFlow",
             COLOR_INDIGO,
@@ -1351,6 +1417,20 @@ public class IncomingCallActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT
         ));
+
+        TextView fallbackNote = new TextView(this);
+        fallbackNote.setText("در صورت باز نشدن خودکار، از نوتیفیکیشن «ورود به FocusFlow» بالای صفحه وارد شوید");
+        fallbackNote.setTextColor(COLOR_TEXT_MUTED);
+        fallbackNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        fallbackNote.setGravity(Gravity.CENTER);
+        fallbackNote.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        fallbackNote.setLineSpacing(dp(3), 1.15f);
+        LinearLayout.LayoutParams noteP = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        noteP.topMargin = dp(10);
+        card.addView(fallbackNote, noteP);
 
         if (alreadyInGuidedMode) {
             String completeLabel = CallGuardState.hasNextStep

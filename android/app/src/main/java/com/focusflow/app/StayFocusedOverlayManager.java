@@ -272,6 +272,10 @@ public final class StayFocusedOverlayManager {
         guidedLaunchBlockedFallbackVisible = false;
     }
 
+    public static boolean isGuidedLaunchBlockedFallbackVisible() {
+        return guidedLaunchBlockedFallbackVisible;
+    }
+
     public static void cancelMainActivityLaunchVerification() {
         runOnMainThread(new Runnable() {
             @Override
@@ -524,6 +528,16 @@ public final class StayFocusedOverlayManager {
             });
         }
 
+        ScrollView cardScroll = new ScrollView(appContext);
+        cardScroll.setFillViewport(true);
+        cardScroll.setVerticalScrollBarEnabled(true);
+        cardScroll.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
+        LinearLayout scrollInner = new LinearLayout(appContext);
+        scrollInner.setOrientation(LinearLayout.VERTICAL);
+        scrollInner.setGravity(Gravity.CENTER);
+        scrollInner.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+
         LinearLayout card = new LinearLayout(appContext);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -539,13 +553,22 @@ public final class StayFocusedOverlayManager {
 
         int screenW = appContext.getResources().getDisplayMetrics().widthPixels;
         int maxCardW = Math.min(screenW - dp(appContext, 36), dp(appContext, 440));
-        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
             Math.max(dp(appContext, 280), maxCardW),
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER
+            ViewGroup.LayoutParams.WRAP_CONTENT
         );
+        cardParams.gravity = Gravity.CENTER_HORIZONTAL;
         card.setLayoutParams(cardParams);
-        root.addView(card);
+        scrollInner.addView(card);
+
+        cardScroll.addView(scrollInner, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ));
+        root.addView(cardScroll, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ));
 
         overlayView = root;
         cardContainer = card;
@@ -915,6 +938,7 @@ public final class StayFocusedOverlayManager {
 
         // Body based on activeStepStatus
         if ("ringing".equals(status)) {
+            whitelistedAppsExpanded = false;
             stopTypewriterAnimation(true);
             resetTypewriterMemory();
             renderRingingContent(appContext, card, title, totalSteps);
@@ -922,6 +946,7 @@ public final class StayFocusedOverlayManager {
                 renderWhitelistedAppsSection(appContext, card);
             }
         } else if ("dismiss_reason".equals(status)) {
+            whitelistedAppsExpanded = false;
             stopTypewriterAnimation(true);
             renderDismissReasonContent(appContext, card);
         } else {
